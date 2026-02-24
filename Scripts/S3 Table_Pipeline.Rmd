@@ -1,0 +1,287 @@
+---
+title: "IWG Supp Table GWAS"
+author: "Elizabeth Campbell"
+date: "2026-02-18"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+
+```{r}
+# Get all unique chromosome names from the full file
+all_chroms <- unique(gff$seqname)
+print(all_chroms)
+```
+```{r}
+# Get position ranges per chromosome to help match naming conventions
+chrom_ranges <- gff[, .(min_pos = min(start), max_pos = max(end)), by = seqname]
+chrom_ranges <- chrom_ranges[grepl("^Chr", seqname)]  # just the main chromosomes
+chrom_ranges[order(seqname)]
+```
+```{r}
+# Check your GAPIT input - look for a file with marker/chromosome info
+# Try one of these depending on what you have:
+
+# If you have a hapmap file:
+hapmap_check <- fread("C:/Users/Lizzy/OneDrive/Documents/UH_Manoa_Classes/IWG_Chapter_2/Data/Raw_genotype_data/IWG_PI_genotype.hmp (4).txt", nrows = 5)
+head(hapmap_check)
+
+# If you have a numeric + map file (common GAPIT format):
+map_check <- fread("C:/Users/Lizzy/OneDrive/Documents/UH_Manoa_Classes/IWG_Chapter_2/Data/Raw_genotype_data/IWG_PI_genotype.plk (1).map", nrows = 10)
+head(map_check)
+```
+```{r}
+# Find which GFF3 Chr## matches our SNP subgenome chromosomes
+# Uses position overlap to match them up
+
+library(data.table)
+
+gff_chr <- gff[grepl("^Chr[0-9]+$", seqname)]  # uses the gff object already loaded
+
+# Get max position per Chr
+chr_ranges <- gff_chr[, .(max_pos = max(end)), by = seqname]
+
+# Max positions from your map file per subgenome chromosome
+map_ranges <- data.frame(
+  subgenome_chr = c("J01","J02","J03","J04","J05","J06","J07",
+                    "S01","S02","S03","S04","S05","S06","S07",
+                    "V01","V02","V03","V04","V05","V06","V07"),
+  map_max = c(546482135, 693814509, 662494754, 528885423, 601159185, 556126806, 686112919,
+              419538374, 505756848, 491756166, 376446715, 547570366, 408349506, 477025294,
+              573434801, 616253583, 526289443, 483867370, 588863525, 453311152, 750115776)
+)
+
+# Match by closest max position
+chr_ranges$map_max <- chr_ranges$max_pos
+result <- merge(chr_ranges, map_ranges[order(map_ranges$map_max),], 
+                by.x = "max_pos", by.y = "map_max", all = FALSE)
+
+# If exact match doesn't work, find nearest:
+for (i in 1:nrow(chr_ranges)) {
+  diffs <- abs(map_ranges$map_max - chr_ranges$max_pos[i])
+  best <- which.min(diffs)
+  cat(chr_ranges$seqname[i], "->", map_ranges$subgenome_chr[best], 
+      "(diff:", diffs[best], ")\n")
+}
+```
+
+```{r}
+# Load required package (already part of base R, no install needed)
+library(data.table)
+
+# Define your 10 SNPs
+snps <- data.frame(
+  chrom = c("SS01", "SV05", "SV01", "SJ01", "SV01", 
+            "SJ05", "SV07", "SJ07", "SJ01", "SV03"),
+  pos   = c(212548100, 83807981, 504887537, 285040967, 522436644,
+            446284944, 374076699, 471063769, 223693185, 332992142)
+)
+
+window <- 50000  # ±50kb
+
+gff_file <- "C:/Users/Lizzy/OneDrive/Documents/UH_Manoa_Classes/IWG_Chapter_2/Data/Phytozome/PhytozomeV12/early_release/Tintermedium_503_v2.1/annotation/Tintermedium_503_v2.1.gene.gff3.gz"
+
+# Then re-read it (data.table handles .gz automatically):
+gff <- fread(gff_file, sep = "\t", header = FALSE, skip = "#",
+             col.names = c("seqname","source","feature","start","end",
+                           "score","strand","frame","attributes"))
+
+# Check the chromosome names in this version:
+unique(gff$seqname[grepl("^", gff$seqname)])[1:30]
+output_file <- "C:/Users/Lizzy/OneDrive/Documents/UH_Manoa_Classes/IWG_Chapter_2/Data/snp_regions.gff3"  # where to save output
+
+# Read the GFF3
+gff <- fread(gff_file, sep = "\t", header = FALSE, skip = "#", 
+             col.names = c("seqname","source","feature","start","end",
+                           "score","strand","frame","attributes"))
+
+# Filter to ±50kb around each SNP
+hits <- do.call(rbind, lapply(1:nrow(snps), function(i) {
+  gff[seqname == snps$chrom[i] & 
+      end   >= (snps$pos[i] - window) & 
+      start <= (snps$pos[i] + window), ]
+}))
+
+# Remove duplicates (SNPs with overlapping windows)
+hits <- unique(hits)
+
+# Save
+fwrite(hits, output_file, sep = "\t", col.names = FALSE)
+cat("Done! Wrote", nrow(hits), "rows to", output_file, "\n")
+```
+```{r}
+# Check if the file exists and its size
+file.exists("C:/Users/Lizzy/OneDrive/Documents/UH_Manoa_Classes/IWG_Chapter_2/Data/Phytozome/PhytozomeV12/early_release/Tintermedium_503_v2.1/annotation/Tintermedium_503_v2.1.gene.gff3.gz")
+
+file.size("C:/Users/Lizzy/OneDrive/Documents/UH_Manoa_Classes/IWG_Chapter_2/Data/Phytozome/PhytozomeV12/early_release/Tintermedium_503_v2.1/annotation/Tintermedium_503_v2.1.gene.gff3.gz")
+```
+
+```{r}
+library(data.table)
+
+gff_file2 <- "C:/Users/Lizzy/OneDrive/Documents/UH_Manoa_Classes/IWG_Chapter_2/Data/Phytozome/PhytozomeV12/early_release/Tintermedium_503_v2.1/annotation/Tintermedium_503_v2.1.gene.gff3.gz"
+
+# Try reading with explicit gz connection
+con <- gzfile(gff_file2, "rt")
+first_lines <- readLines(con, n = 20)
+close(con)
+print(first_lines)
+```
+
+```{r}
+# List what's actually in your annotation folder
+list.files("C:/Users/Lizzy/OneDrive/Documents/UH_Manoa_Classes/IWG_Chapter_2/Data/Phytozome/PhytozomeV12/early_release/Tintermedium_503_v2.1/annotation/")
+```
+```{r}
+# See what's in your GWAS data folder
+list.files("C:/Users/Lizzy/OneDrive/Documents/UH_Manoa_Classes/IWG_Chapter_2/Data/GWAS", 
+           recursive = FALSE)
+```
+```{r}
+map <- read.table("C:/Users/Lizzy/OneDrive/Documents/UH_Manoa_Classes/IWG_Chapter_2/Data/Raw_genotype_data/IWG_PI_genotype.plk (1).map",
+                  sep="\t", header=FALSE,
+                  col.names=c("chrom","marker","cm","pos"))
+
+head(map)
+cat("Total markers:", nrow(map), "\n")
+```
+```{r}
+library(data.table)
+setDT(map)
+
+# Get all J01 marker positions
+j01_pos <- map[chrom == "J01", pos]
+cat("Total J01 markers:", length(j01_pos), "\n")
+
+# For each GFF3 chromosome, count how many J01 markers have nearby genes
+gene_only <- gff2[feature == "gene"]
+
+results <- data.frame(chr = paste0("Chr", sprintf("%02d", 1:21)), hits = 0)
+
+for(i in 1:21) {
+  chr <- paste0("Chr", sprintf("%02d", i))
+  chr_genes <- gene_only[seqname == chr]
+  if(nrow(chr_genes) == 0) next
+  
+  # Use faster vectorized approach
+  hits <- sum(vapply(j01_pos, function(p) {
+    any(chr_genes$start <= (p + 50000) & chr_genes$end >= (p - 50000))
+  }, logical(1)))
+  
+  results$hits[i] <- hits
+  cat(chr, "->", hits, "J01 markers with nearby genes\n")
+}
+
+# Show top results
+cat("\nTop matches:\n")
+print(results[order(-results$hits),][1:5,])
+```
+```{r}
+ann <- read.table(
+  "C:/Users/Lizzy/OneDrive/Documents/UH_Manoa_Classes/IWG_Chapter_2/Data/Tintermedium_503_v2.1.P14.annotation_info.txt",
+  sep="\t", header=FALSE, quote="", fill=TRUE,
+  col.names=c("transcript_id","gene_locus","transcript_name","protein_name",
+              "PFAM","Panther","KOG","KEGG_ec","KEGG_ortho","GO",
+              "Athal_hit","Athal_symbol","Athal_defline",
+              "Osativa_hit","Osativa_symbol","Osativa_defline"))
+
+# Check it loaded correctly
+dim(ann)
+head(ann[, c("gene_locus","Athal_symbol","Athal_defline")], 10)
+```
+```{r}
+# Check how many genes have Arabidopsis annotations
+cat("Genes with Arabidopsis hits:", sum(ann$Athal_symbol != ""), "\n")
+cat("Genes with rice hits:", sum(ann$Osativa_symbol != ""), "\n")
+
+# Preview what the ortholog info looks like
+head(ann[ann$Athal_symbol != "", 
+         c("gene_locus","Athal_symbol","Athal_defline")], 5)
+```
+```{r}
+library(data.table)
+
+# Reload annotation file
+ann <- fread("C:/Users/Lizzy/OneDrive/Documents/UH_Manoa_Classes/IWG_Chapter_2/Data/Tintermedium_503_v2.1.P14.annotation_info.txt",
+             sep = "\t", header = TRUE, quote = "")
+
+# Check it loaded
+cat("Rows:", nrow(ann), "\n")
+cat("Columns:", names(ann), "\n")
+```
+```{r}
+library(data.table)
+
+# The 12 candidate genes
+cand <- data.frame(
+  marker = c("SV01_504887537",
+             "SV07_374076699","SV07_374076699",
+             "SJ07_471063769","SJ07_471063769","SJ07_471063769",
+             "SV05_83807981","SV05_83807981",
+             "SJ01_223693185","SJ01_223693185","SJ01_223693185",
+             "SJ01_285040967"),
+  gene_id = c("Thint.01G0630500",
+              "Thint.07G0411900","Thint.07G0412000",
+              "Thint.07G0568000","Thint.07G0568100","Thint.07G0568200",
+              "Thint.05G0080100","Thint.05G0080200",
+              "Thint.01G0235200","Thint.01G0235300","Thint.01G0235400",
+              "Thint.01G0305400"),
+  trait = c("BIO4/BIO7",
+            "BIO9","BIO9",
+            "BIO14/BIO17","BIO14/BIO17","BIO14/BIO17",
+            "BIO4","BIO4",
+            "BIO15","BIO15","BIO15",
+            "BIO4/BIO7")
+)
+
+# Fix column names (the hyphenated ones need backticks)
+setnames(ann, 
+  old = c("#pacId","locusName","transcriptName","Best-hit-arabi-name",
+          "Best-hit-arabi-defline","Best-hit-rice-name","Best-hit-rice-defline"),
+  new = c("pacId","locusName","transcriptName","Athal_name",
+          "Athal_defline","Osat_name","Osat_defline"))
+
+# Match on locusName (should be like Thint.01G0630500)
+lookup <- merge(cand, 
+                ann[, .(locusName, Athal_name, Athal_defline, Osat_name, Osat_defline, GO)],
+                by.x = "gene_id", by.y = "locusName", all.x = TRUE)
+
+# Keep one row per gene (first transcript)
+lookup_dt <- as.data.table(lookup)
+lookup_best <- lookup_dt[, .SD[1], by = gene_id]
+
+# View the result
+lookup_best[, .(marker, trait, gene_id, Athal_name, Athal_defline)]
+```
+```{r}
+# Print deflines specifically
+lookup_best[, .(gene_id, Athal_name, Athal_defline, Osat_name, Osat_defline)]
+```
+```{r}
+# See if defline column has data
+ann[locusName %in% c("Thint.01G0630500", "Thint.07G0411900"), 
+    .(locusName, Athal_name, Athal_defline)]
+```
+
+## R Markdown
+
+This is an R Markdown document. Markdown is a simple formatting syntax for authoring HTML, PDF, and MS Word documents. For more details on using R Markdown see <http://rmarkdown.rstudio.com>.
+
+When you click the **Knit** button a document will be generated that includes both content as well as the output of any embedded R code chunks within the document. You can embed an R code chunk like this:
+
+```{r cars}
+summary(cars)
+```
+
+## Including Plots
+
+You can also embed plots, for example:
+
+```{r pressure, echo=FALSE}
+plot(pressure)
+```
+
+Note that the `echo = FALSE` parameter was added to the code chunk to prevent printing of the R code that generated the plot.
